@@ -14,7 +14,7 @@ export function setStatus(message, kind, target = '#status') {
 }
 
 export const STATUS_LABEL = {
-  open: 'Open', expired: 'Expired · refundable', claimed: 'Claimed', refunded: 'Refunded', missing: 'Not found', unknown: 'Unknown',
+  open: 'Open', expired: 'Expired · refundable', claimed: 'Claimed', refunded: 'Refunded', cancelled: 'Cancelled', missing: 'Not found', unknown: 'Unknown',
 };
 
 export function statusPill(status) {

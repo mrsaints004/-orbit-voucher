@@ -25,6 +25,7 @@ pub enum VoucherStatus {
     Open = 0,
     Claimed = 1,
     Refunded = 2,
+    Cancelled = 3,
 }
 
 #[contracttype]
@@ -68,6 +69,7 @@ pub enum Error {
     EmptyBatch = 9,
     BatchTooLarge = 10,
     AmountOverflow = 11,
+    Cancelled = 12,
 }
 
 #[contractevent]
@@ -102,6 +104,27 @@ pub struct VoucherRefunded {
     pub sponsor: Address,
     pub token: Address,
     pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VoucherCancelled {
+    #[topic]
+    pub id: u64,
+    #[topic]
+    pub sponsor: Address,
+    pub token: Address,
+    pub amount: i128,
+}
+
+/// Rejects a voucher that is no longer open.
+fn ensure_open(voucher: &Voucher) -> Result<(), Error> {
+    match voucher.status {
+        VoucherStatus::Open => Ok(()),
+        VoucherStatus::Claimed => Err(Error::AlreadyClaimed),
+        VoucherStatus::Refunded => Err(Error::AlreadyRefunded),
+        VoucherStatus::Cancelled => Err(Error::Cancelled),
+    }
 }
 
 fn load(env: &Env, id: u64) -> Result<Voucher, Error> {
@@ -248,11 +271,7 @@ impl VoucherContract {
         signature: BytesN<64>,
     ) -> Result<(), Error> {
         let mut voucher = load(&env, id)?;
-        match voucher.status {
-            VoucherStatus::Claimed => return Err(Error::AlreadyClaimed),
-            VoucherStatus::Refunded => return Err(Error::AlreadyRefunded),
-            VoucherStatus::Open => {}
-        }
+        ensure_open(&voucher)?;
         if env.ledger().timestamp() >= voucher.expires_at {
             return Err(Error::Expired);
         }
@@ -282,15 +301,11 @@ impl VoucherContract {
     /// the funds can only go back to the sponsor.
     pub fn refund(env: Env, id: u64) -> Result<(), Error> {
         let mut voucher = load(&env, id)?;
-        match voucher.status {
-            VoucherStatus::Claimed => return Err(Error::AlreadyClaimed),
-            VoucherStatus::Refunded => return Err(Error::AlreadyRefunded),
-            VoucherStatus::Open => {}
-        }
+        ensure_open(&voucher)?;
         if env.ledger().timestamp() < voucher.expires_at {
             return Err(Error::NotExpired);
         }
-        Self::pay_refund(&env, id, &mut voucher);
+        Self::pay_back(&env, id, &mut voucher, VoucherStatus::Refunded);
         Ok(())
     }
 
@@ -311,10 +326,43 @@ impl VoucherContract {
             if voucher.status != VoucherStatus::Open || now < voucher.expires_at {
                 continue;
             }
-            Self::pay_refund(&env, id, &mut voucher);
+            Self::pay_back(&env, id, &mut voucher, VoucherStatus::Refunded);
             refunded += 1;
         }
         Ok(refunded)
+    }
+
+    /// Lets the sponsor take back an open voucher at any time, before or
+    /// after expiry: the remedy for a leaked or mistaken link.
+    pub fn cancel(env: Env, id: u64) -> Result<(), Error> {
+        let mut voucher = load(&env, id)?;
+        voucher.sponsor.require_auth();
+        ensure_open(&voucher)?;
+        Self::pay_back(&env, id, &mut voucher, VoucherStatus::Cancelled);
+        Ok(())
+    }
+
+    /// Cancels every open voucher in `ids` that `sponsor` funded, with one
+    /// sponsor signature. Skips the rest (claimed, closed, someone else's or
+    /// missing). Returns how many were cancelled.
+    pub fn cancel_batch(env: Env, sponsor: Address, ids: Vec<u64>) -> Result<u32, Error> {
+        sponsor.require_auth();
+        if ids.is_empty() {
+            return Err(Error::EmptyBatch);
+        }
+        if ids.len() > MAX_BATCH {
+            return Err(Error::BatchTooLarge);
+        }
+        let mut cancelled = 0u32;
+        for id in ids.iter() {
+            let Ok(mut voucher) = load(&env, id) else { continue };
+            if voucher.status != VoucherStatus::Open || voucher.sponsor != sponsor {
+                continue;
+            }
+            Self::pay_back(&env, id, &mut voucher, VoucherStatus::Cancelled);
+            cancelled += 1;
+        }
+        Ok(cancelled)
     }
 
     pub fn get_voucher(env: Env, id: u64) -> Result<Voucher, Error> {
@@ -335,21 +383,21 @@ impl VoucherContract {
 }
 
 impl VoucherContract {
-    fn pay_refund(env: &Env, id: u64, voucher: &mut Voucher) {
-        voucher.status = VoucherStatus::Refunded;
+    /// Closes an open voucher with `status` and returns its funds to the sponsor.
+    fn pay_back(env: &Env, id: u64, voucher: &mut Voucher, status: VoucherStatus) {
+        voucher.status = status;
         save(env, id, voucher);
         token::Client::new(env, &voucher.token).transfer(
             &env.current_contract_address(),
             &voucher.sponsor,
             &voucher.amount,
         );
-        VoucherRefunded {
-            id,
-            sponsor: voucher.sponsor.clone(),
-            token: voucher.token.clone(),
-            amount: voucher.amount,
+        let (sponsor, token, amount) = (voucher.sponsor.clone(), voucher.token.clone(), voucher.amount);
+        if status == VoucherStatus::Cancelled {
+            VoucherCancelled { id, sponsor, token, amount }.publish(env);
+        } else {
+            VoucherRefunded { id, sponsor, token, amount }.publish(env);
         }
-        .publish(env);
     }
 }
 

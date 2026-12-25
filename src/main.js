@@ -6,7 +6,7 @@ import { Keypair } from '@stellar/stellar-sdk';
 import { EXPIRY_OPTIONS, assetByAddress, assetFor, config } from './config.js';
 import { amountFromUnits, expiryFromNow, parseTokenAmount } from './lib/amounts.js';
 import { voucherState } from './lib/batch.js';
-import { claimUrl, decryptVoucherKey, encryptVoucherKey, randomVoucherId, signClaim } from './lib/claim.js';
+import { PIN_PATTERN, claimUrl, decryptVoucherKey, encryptVoucherKey, randomVoucherId, signClaim } from './lib/claim.js';
 import { VoucherReader, args } from './lib/voucher-client.js';
 import { batchPanel, bindBatchPanel, refreshBatchControls, setReader } from './batch-ui.js';
 import {
@@ -108,7 +108,7 @@ async function createVoucher() {
     units = parseTokenAmount(document.querySelector('#amount').value, token.decimals);
     expiresAt = expiryFromNow(document.querySelector('#expiry').value);
   } catch (error) { return setStatus(error.message, 'error'); }
-  if (pin && !/^\d{8,12}$/.test(pin)) return setStatus('Use an 8–12 digit PIN, and share it separately from the QR.', 'error');
+  if (pin && !PIN_PATTERN.test(pin)) return setStatus('Use an 8–12 digit PIN, and share it separately from the QR.', 'error');
 
   busy = true;
   const button = document.querySelector('#create-voucher');
@@ -125,27 +125,30 @@ async function createVoucher() {
     const qr = await QRCode.toDataURL(url, { width: 248, margin: 1, color: { dark: '#123b36', light: '#ffffff' } });
     document.querySelector('#result').innerHTML = '<div class="panel-head"><div><small>VOUCHER ' + escapeHtml(id) + '</small><h2>Ready to share</h2></div><span class="pill quiet">' + escapeHtml(amountFromUnits(units, token.decimals)) + ' ' + symbol + '</span></div>' +
       '<div class="qr-result"><img src="' + qr + '" alt="QR code for voucher ' + escapeHtml(id) + '"><div><h3>One code. One claim.</h3><p>' + (pin ? 'PIN protected. Send the PIN through a different channel.' : 'Bearer voucher. Anyone with the link can claim first.') + '</p><button id="copy-link" class="button secondary">Copy claim link</button>' + txLink(result.hash, 'View funding transaction') + '</div></div>' +
-      '<div class="result-bottom"><span>EXPIRES</span><b>' + escapeHtml(formatTime(expiresAt)) + '</b></div><button id="refund-voucher" class="button secondary refund-button">Refund after expiry</button><p id="refund-result" class="fineprint">Refund becomes available after expiry.</p>';
+      '<div class="result-bottom"><span>EXPIRES</span><b>' + escapeHtml(formatTime(expiresAt)) + '</b></div><button id="cancel-voucher" class="button secondary refund-button danger">Take back now (cancel voucher)</button><p id="cancel-result" class="fineprint">Link leaked or sent to the wrong person? Cancel at any time before it is claimed and the funds return to you.</p>';
     document.querySelector('#copy-link').onclick = async () => { await navigator.clipboard.writeText(url); setStatus('Claim link copied. Open it in a second window.', 'success'); };
-    document.querySelector('#refund-voucher').onclick = () => refundVoucher(id);
+    document.querySelector('#cancel-voucher').onclick = () => cancelVoucher(id);
     setStatus('Voucher funded on Stellar testnet.', 'success');
   } catch (error) { setStatus(error.message || 'Voucher creation failed.', 'error'); }
   finally { busy = false; button.disabled = !wallet.address; }
 }
 
-async function refundVoucher(id) {
+async function cancelVoucher(id) {
   if (busy) return;
+  if (!window.confirm('Cancel this voucher? The funds return to your wallet and the link stops working.')) return;
   busy = true;
-  const button = document.querySelector('#refund-voucher');
+  const button = document.querySelector('#cancel-voucher');
   button.disabled = true;
-  setStatus('Submitting the expiry refund…');
+  setStatus('Cancelling the voucher…');
   try {
-    const result = await invoke('refund', args.refund({ id }), 'Refund');
-    document.querySelector('#refund-result').innerHTML = 'Refund complete. ' + txLink(result.hash, 'View refund transaction');
-    setStatus('Unclaimed voucher refunded to the sender.', 'success');
+    const result = await invoke('cancel', args.cancel({ id }), 'Cancel');
+    document.querySelector('#cancel-result').innerHTML = 'Cancelled. The funds are back in your wallet. ' + txLink(result.hash, 'View cancel transaction');
+    button.textContent = 'Voucher cancelled';
+    setStatus('Voucher cancelled. The claim link no longer works.', 'success');
   } catch (error) {
     button.disabled = false;
-    setStatus(/NotExpired|#6/.test(error.message || '') ? 'Refund is available only after expiry.' : (error.message || 'Refund failed.'), 'error');
+    const text = error.message || '';
+    setStatus(/#4\b|AlreadyClaimed/.test(text) ? 'Too late: this voucher was already claimed.' : (text || 'Cancel failed.'), 'error');
   } finally { busy = false; }
 }
 
@@ -182,6 +185,7 @@ async function loadVoucherDetails(id) {
       open: 'Verified on Stellar · claim before ' + formatTime(voucher.expires_at),
       claimed: 'Already claimed',
       refunded: 'Expired and refunded to the sender',
+      cancelled: 'Cancelled by the sender',
       expired: 'Expired · the sender can refund it',
     }[state];
     details.className = 'voucher-details ' + (state === 'open' ? 'verified' : 'inactive');
@@ -212,7 +216,7 @@ async function claimVoucher(id, keySecret, sealed) {
     let secret = keySecret;
     if (sealed) {
       const pin = document.querySelector('#claim-pin').value.trim();
-      if (!/^\d{8,12}$/.test(pin)) throw new Error('Enter the 8–12 digit PIN shared by the sender.');
+      if (!PIN_PATTERN.test(pin)) throw new Error('Enter the 8–12 digit PIN shared by the sender.');
       secret = await decryptVoucherKey(sealed, pin);
     }
     const signature = signClaim(Keypair.fromSecret(secret), id, wallet.address);

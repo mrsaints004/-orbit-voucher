@@ -40,6 +40,19 @@ export function base64UrlToBytes(value) {
   return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
 }
 
+/** PIN rules shared by single and batch vouchers. */
+export const PIN_PATTERN = /^\d{8,12}$/;
+
+/** A uniformly random numeric PIN (default 12 digits), by rejection sampling. */
+export function randomPin(length = 12) {
+  let pin = '';
+  while (pin.length < length) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < 250) pin += String(byte % 10);
+  }
+  return pin;
+}
+
 const PBKDF2_ITERATIONS = 600000;
 
 async function pinKey(pin, salt, usage) {

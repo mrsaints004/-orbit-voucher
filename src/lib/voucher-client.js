@@ -25,6 +25,8 @@ export const args = {
   claim: ({ id, recipient, signature }) => [u64(id), address(recipient), bytes(signature)],
   refund: ({ id }) => [u64(id)],
   refundBatch: ({ ids }) => [xdr.ScVal.scvVec(ids.map(u64))],
+  cancel: ({ id }) => [u64(id)],
+  cancelBatch: ({ sponsor, ids }) => [address(sponsor), xdr.ScVal.scvVec(ids.map(u64))],
 };
 
 /**

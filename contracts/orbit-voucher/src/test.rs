@@ -377,3 +377,78 @@ fn claim_message_matches_the_javascript_client() {
         assert_eq!(encoded, hex, "claim message for {strkey}");
     }
 }
+
+#[test]
+fn sponsor_can_cancel_an_open_voucher_before_expiry() {
+    let (env, contract_id, token_address, sponsor, signing_key) = setup();
+    let client = VoucherContractClient::new(&env, &contract_id);
+    let token = soroban_sdk::token::StellarAssetClient::new(&env, &token_address);
+    client.create(&800, &sponsor, &token_address, &4_000, &10_000, &claim_key(&env, &signing_key));
+    assert_eq!(token.balance(&sponsor), 6_000);
+
+    client.cancel(&800);
+
+    // Only the sponsor's signature was required.
+    assert_eq!(env.auths().len(), 1);
+    assert_eq!(env.auths()[0].0, sponsor);
+    assert_eq!(token.balance(&sponsor), 10_000);
+    assert_eq!(client.get_voucher(&800).status, VoucherStatus::Cancelled);
+
+    // A leaked link is now worthless, and the voucher cannot be closed twice.
+    let thief = Address::generate(&env);
+    let signature = signed_claim(&env, &client, &signing_key, 800, &thief);
+    assert_eq!(client.try_claim(&800, &thief, &signature), Err(Ok(Error::Cancelled)));
+    assert_eq!(client.try_cancel(&800), Err(Ok(Error::Cancelled)));
+    env.ledger().set_timestamp(10_000);
+    assert_eq!(client.try_refund(&800), Err(Ok(Error::Cancelled)));
+}
+
+#[test]
+fn cancel_requires_the_sponsor_signature() {
+    let (env, contract_id, token_address, sponsor, signing_key) = setup();
+    let client = VoucherContractClient::new(&env, &contract_id);
+    client.create(&801, &sponsor, &token_address, &1_000, &10_000, &claim_key(&env, &signing_key));
+
+    // Turn off mocked auth: nobody has signed for the sponsor.
+    env.set_auths(&[]);
+    assert!(client.try_cancel(&801).is_err());
+    assert_eq!(client.get_voucher(&801).status, VoucherStatus::Open);
+}
+
+#[test]
+fn claimed_voucher_cannot_be_cancelled() {
+    let (env, contract_id, token_address, sponsor, signing_key) = setup();
+    let client = VoucherContractClient::new(&env, &contract_id);
+    client.create(&802, &sponsor, &token_address, &1_000, &10_000, &claim_key(&env, &signing_key));
+    let recipient = Address::generate(&env);
+    let signature = signed_claim(&env, &client, &signing_key, 802, &recipient);
+    client.claim(&802, &recipient, &signature);
+    assert_eq!(client.try_cancel(&802), Err(Ok(Error::AlreadyClaimed)));
+}
+
+#[test]
+fn cancel_batch_skips_claimed_and_other_sponsors_vouchers() {
+    let (env, contract_id, token_address, sponsor, _) = setup();
+    let client = VoucherContractClient::new(&env, &contract_id);
+    let token = soroban_sdk::token::StellarAssetClient::new(&env, &token_address);
+    let (a, key_a) = entry(&env, 900, 1_000, 1);
+    let (b, _) = entry(&env, 901, 2_000, 2);
+    let (c, _) = entry(&env, 902, 3_000, 3);
+    client.create_batch(&sponsor, &token_address, &10_000, &vec![&env, a, b, c]);
+
+    let other = Address::generate(&env);
+    token.mint(&other, &500);
+    let (d, _) = entry(&env, 903, 500, 4);
+    client.create_batch(&other, &token_address, &10_000, &vec![&env, d]);
+
+    let alice = Address::generate(&env);
+    let sig_a = signed_claim(&env, &client, &key_a, 900, &alice);
+    client.claim(&900, &alice, &sig_a);
+
+    // 900 is claimed, 903 belongs to another sponsor, 999 does not exist.
+    assert_eq!(client.cancel_batch(&sponsor, &vec![&env, 900, 901, 902, 903, 999]), 2);
+    assert_eq!(token.balance(&sponsor), 9_000);
+    assert_eq!(client.get_voucher(&901).status, VoucherStatus::Cancelled);
+    assert_eq!(client.get_voucher(&903).status, VoucherStatus::Open);
+    assert_eq!(token.balance(&contract_id), 500);
+}

@@ -1,5 +1,6 @@
 // End-to-end check against the deployed testnet contract, with no browser:
-// create a 3-voucher batch, claim one, wait for expiry, sweep-refund the rest.
+// create a 4-voucher batch, claim one, cancel one early and show its link no
+// longer pays, wait for expiry, then sweep-refund the rest.
 // Uses the local deployer key from `npm run dev` as the sponsor.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -57,8 +58,8 @@ async function fundedRecipient() {
   throw new Error('Timed out creating the test recipient.');
 }
 
-const EXPIRY_SECONDS = 75;
-const vouchers = [5_000_000n, 10_000_000n, 15_000_000n].map((units) => ({ id: randomVoucherId(), units, key: Keypair.random() }));
+const EXPIRY_SECONDS = 110;
+const vouchers = [5_000_000n, 10_000_000n, 15_000_000n, 20_000_000n].map((units) => ({ id: randomVoucherId(), units, key: Keypair.random() }));
 const expiresAt = BigInt(Math.floor(Date.now() / 1000) + EXPIRY_SECONDS);
 
 console.log('Contract:', state.contractId);
@@ -66,22 +67,32 @@ const created = await invoke('create_batch', args.createBatch({
   sponsor: sponsor.publicKey(), token: NATIVE, expiresAt,
   entries: vouchers.map((v) => ({ id: v.id, units: v.units, claimKey: v.key.rawPublicKey() })),
 }));
-console.log('1. create_batch locked', Number(created.value) / 1e7, 'XLM in 3 vouchers:', explorer(created.hash));
+console.log('1. create_batch locked', Number(created.value) / 1e7, 'XLM in 4 vouchers:', explorer(created.hash));
 
 const recipient = await fundedRecipient();
 const first = vouchers[0];
 const claimed = await invoke('claim', args.claim({ id: first.id, recipient, signature: signClaim(first.key, first.id, recipient) }));
 console.log('2. claim paid voucher', first.id, 'to a fresh account:', explorer(claimed.hash));
 
+const second = vouchers[1];
+const cancelled = await invoke('cancel_batch', args.cancelBatch({ sponsor: sponsor.publicKey(), ids: [second.id] }));
+console.log('3. cancel_batch took back voucher', second.id, 'before expiry:', explorer(cancelled.hash));
+let cancelledClaimRejected = false;
+try {
+  await invoke('claim', args.claim({ id: second.id, recipient, signature: signClaim(second.key, second.id, recipient) }));
+} catch { cancelledClaimRejected = true; }
+if (!cancelledClaimRejected) throw new Error('A cancelled voucher was claimed.');
+console.log('   ok: the cancelled link can no longer be claimed');
+
 const wait = Number(expiresAt) - Math.floor(Date.now() / 1000) + 8;
-console.log('   waiting', wait, 's for the other two to expire…');
+console.log('   waiting', wait, 's for the remaining two to expire...');
 await sleep(wait * 1000);
 
 const refunded = await invoke('refund_batch', args.refundBatch({ ids: vouchers.map((v) => v.id) }));
-console.log('3. refund_batch refunded', refunded.value, 'of 3 (the claimed one is skipped):', explorer(refunded.hash));
+console.log('4. refund_batch refunded', refunded.value, 'of 4 (claimed and cancelled are skipped):', explorer(refunded.hash));
 
 const now = await reader.nowSeconds();
 const states = (await reader.getVouchers(vouchers.map((v) => v.id))).map((v) => voucherState(v, now));
-console.log('4. on-chain states:', states.join(', '));
-if (states.join() !== 'claimed,refunded,refunded' || refunded.value !== 2) throw new Error('Unexpected final state.');
+console.log('5. on-chain states:', states.join(', '));
+if (states.join() !== 'claimed,cancelled,refunded,refunded' || refunded.value !== 2) throw new Error('Unexpected final state.');
 console.log('Smoke test passed.');

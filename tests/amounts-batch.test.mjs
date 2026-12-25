@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { amountFromUnits, expiryFromNow, parseTokenAmount } from '../src/lib/amounts.js';
-import { MAX_BATCH, chunk, parsePayoutRows, payoutCsv, summarize, voucherState } from '../src/lib/batch.js';
+import { MAX_BATCH, chunk, parsePayoutRows, payoutCsv, pinCsv, summarize, voucherState } from '../src/lib/batch.js';
 
 test('parses and formats token amounts exactly', () => {
   assert.equal(parseTokenAmount('5', 7), 50_000_000n);
@@ -46,11 +46,19 @@ test('voucher state maps contract status and expiry', () => {
   assert.equal(voucherState({ status: 0, expires_at: 100n }, 100), 'expired');
   assert.equal(voucherState({ status: 1, expires_at: 100n }, 500), 'claimed');
   assert.equal(voucherState({ status: 2, expires_at: 100n }, 500), 'refunded');
-  assert.deepEqual(summarize([{ status: 'open' }, { status: 'claimed' }, { status: 'claimed' }]),
-    { open: 1, expired: 0, claimed: 2, refunded: 0, missing: 0, unknown: 0 });
+  assert.equal(voucherState({ status: 3, expires_at: 100n }, 50), 'cancelled');
+  assert.deepEqual(summarize([{ status: 'open' }, { status: 'claimed' }, { status: 'claimed' }, { status: 'cancelled' }]),
+    { open: 1, expired: 0, claimed: 2, refunded: 0, cancelled: 1, missing: 0, unknown: 0 });
 });
 
-test('CSV escapes labels and includes links', () => {
-  const csv = payoutCsv([{ label: 'Smith, "Jane"', amount: '25', id: '1', url: 'https://x/#claim?id=1&key=S' }], 'XLM');
-  assert.equal(csv.split('\n')[1], '"Smith, ""Jane""",25,XLM,1,open,https://x/#claim?id=1&key=S');
+test('links CSV escapes labels and never contains PINs', () => {
+  const vouchers = [
+    { label: 'Smith, "Jane"', amount: '25', id: '1', url: 'https://x/#claim?id=1&key=S' },
+    { label: 'Bob', amount: '5', id: '2', url: 'https://x/#claim?id=2&sealed=a.b.c', sealed: true, pin: '123456789012' },
+  ];
+  const csv = payoutCsv(vouchers, 'XLM');
+  assert.equal(csv.split('\n')[1], '"Smith, ""Jane""",25,XLM,1,open,no,https://x/#claim?id=1&key=S');
+  assert.equal(csv.split('\n')[2], 'Bob,5,XLM,2,open,yes,https://x/#claim?id=2&sealed=a.b.c');
+  assert.ok(!csv.includes('123456789012'));
+  assert.equal(pinCsv(vouchers), 'label,voucher_id,pin\nBob,2,123456789012\n');
 });

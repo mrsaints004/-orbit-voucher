@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Keypair } from '@stellar/stellar-sdk';
 import {
-  claimMessage, claimUrl, decryptVoucherKey, encryptVoucherKey, randomVoucherId, signClaim,
+  PIN_PATTERN, claimMessage, claimUrl, decryptVoucherKey, encryptVoucherKey, randomPin, randomVoucherId, signClaim,
 } from '../src/lib/claim.js';
 
 // Same vectors as claim_message_matches_the_javascript_client in the contract tests.
@@ -47,4 +47,17 @@ test('claim URL keeps the secret in the fragment', () => {
   const url = claimUrl('https://example.test', '99', { key: 'SABC' });
   assert.equal(url, 'https://example.test/#claim?id=99&key=SABC');
   assert.ok(claimUrl('https://example.test', '99', { sealed: 'a.b.c' }).endsWith('&sealed=a.b.c'));
+});
+
+test('generated PINs are 12 random digits and pass the PIN rule', () => {
+  const pins = new Set();
+  for (let i = 0; i < 300; i++) {
+    const pin = randomPin();
+    assert.match(pin, /^\d{12}$/);
+    assert.ok(PIN_PATTERN.test(pin));
+    pins.add(pin);
+  }
+  assert.equal(pins.size, 300);
+  assert.ok(!PIN_PATTERN.test('1234567'));
+  assert.ok(!PIN_PATTERN.test('1234567890123'));
 });

@@ -139,7 +139,11 @@ textarea:focus { border-color: #568777; box-shadow: 0 0 0 3px #56877717; outline
 .state-claimed { background: #19584d; color: #f8f6ef; }
 .state-expired { background: #fbf1dc; color: #8a5f12; }
 .state-refunded { background: #ececf4; color: #4f5785; }
+.state-cancelled { background: #f1ecec; color: #7a5a5a; }
 .state-missing { background: #fbede9; color: #a34938; }
+.button.secondary.danger { color: #9b3f2f; }
+.text-button.danger { color: #9b3f2f; }
+.lock { font-size: 10px; }
 .fineprint.warn { color: #a34938; }
 dialog { border: 0; border-radius: 12px; padding: 22px; text-align: center; box-shadow: 0 20px 60px #10302a40; }
 dialog::backdrop { background: #10302a66; }

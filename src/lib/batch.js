@@ -40,31 +40,43 @@ export function chunk(items, size = MAX_BATCH) {
 
 const csvCell = (value) => /[",\n]/.test(String(value)) ? '"' + String(value).replace(/"/g, '""') + '"' : String(value);
 
-/** CSV of label, amount, asset, status and claim link, for mail merge or a spreadsheet. */
+/**
+ * CSV of label, amount, asset, status and claim link, for mail merge or a
+ * spreadsheet. PINs are never in this file: send them through another channel.
+ */
 export function payoutCsv(vouchers, asset) {
-  const lines = [['label', 'amount', 'asset', 'voucher_id', 'status', 'claim_link'].join(',')];
+  const lines = [['label', 'amount', 'asset', 'voucher_id', 'status', 'pin_required', 'claim_link'].join(',')];
   for (const v of vouchers) {
-    lines.push([v.label, v.amount, asset, v.id, v.status || 'open', v.url].map(csvCell).join(','));
+    lines.push([v.label, v.amount, asset, v.id, v.status || 'open', v.sealed ? 'yes' : 'no', v.url].map(csvCell).join(','));
   }
+  return lines.join('\n') + '\n';
+}
+
+/** Separate CSV of label and PIN, for a second channel such as SMS. */
+export function pinCsv(vouchers) {
+  const lines = ['label,voucher_id,pin'];
+  for (const v of vouchers) if (v.pin) lines.push([v.label, v.id, v.pin].map(csvCell).join(','));
   return lines.join('\n') + '\n';
 }
 
 /**
  * Display status for one voucher from its on-chain record.
  * Returns "open", "expired" (open but past expiry, refundable), "claimed",
- * "refunded" or "missing".
+ * "refunded" (returned after expiry), "cancelled" (taken back by the sponsor)
+ * or "missing".
  */
 export function voucherState(onChain, nowSeconds) {
   if (!onChain) return 'missing';
   const status = Number(onChain.status);
   if (status === 1) return 'claimed';
   if (status === 2) return 'refunded';
+  if (status === 3) return 'cancelled';
   return Number(nowSeconds) >= Number(onChain.expires_at) ? 'expired' : 'open';
 }
 
 /** Counts and totals for a payout run, keyed by display status. */
 export function summarize(vouchers) {
-  const summary = { open: 0, expired: 0, claimed: 0, refunded: 0, missing: 0, unknown: 0 };
+  const summary = { open: 0, expired: 0, claimed: 0, refunded: 0, cancelled: 0, missing: 0, unknown: 0 };
   for (const v of vouchers) summary[v.status in summary ? v.status : 'unknown'] += 1;
   return summary;
 }

@@ -1,0 +1,27 @@
+{
+  "name": "orbit-voucher",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/ensure-testnet.mjs",
+    "dev": "vite --host 0.0.0.0",
+    "setup": "node scripts/ensure-testnet.mjs",
+    "test": "npm run test:js && npm run test:contract",
+    "test:js": "node --test tests/*.test.mjs",
+    "test:contract": "cargo test -p orbit-voucher",
+    "smoke": "node scripts/smoke-testnet.mjs",
+    "build:contract": "stellar contract build --package orbit-voucher && cp target/wasm32v1-none/release/orbit_voucher.wasm contracts/orbit-voucher/wasm/orbit_voucher.wasm",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^16.4.1",
+    "buffer": "^6.0.3",
+    "qrcode": "1.5.4",
+    "smart-account-kit": "^0.8.0"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}

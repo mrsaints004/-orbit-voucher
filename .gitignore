@@ -1,0 +1,16 @@
+# Rust's output directory
+target
+
+# Frontend dependencies and build output
+node_modules
+dist
+.env
+.env.local
+.orbit-voucher-testnet.json
+
+# Local settings
+.soroban
+.stellar
+
+# macOS
+.DS_Store
